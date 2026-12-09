@@ -196,49 +196,6 @@ npm test
   carries a footer stating it is a scoping aid, not a contract.
 - **AI limits, stated in the product:** the "How it works" dialog says plainly what the tool will not do.
 
-## Progress against the Round 1 plan
-
-Every capability the plan promised is in this build. The detailed mapping, the criterion-by-criterion evidence and
-a three-minute judge walkthrough are in [`docs/ROUND2_EVIDENCE.md`](docs/ROUND2_EVIDENCE.md).
-
-| Planned | Built | Where |
-|---|---|---|
-| Next.js / React / JavaScript, App Router | Yes | `app/` |
-| Tailwind + shadcn/ui-style components | Yes, primitives authored locally (no Radix) | `components/ui.js` |
-| Route Handlers for the API | Yes | `app/api/analyze/route.js` |
-| OpenRouter gateway, model configurable | Yes | `lib/analyzer/openrouter.js` |
-| Zod validation of model responses | Yes | `lib/analyzer/schema.js` |
-| PDF export | Yes, via print-to-PDF (allowed by the plan) | `globals.css`, `BriefDocument.js` |
-| Client-side state, no accounts | Yes | `Workspace.js` + `localStorage` |
-| Seven-step workflow | Yes | the four tabs |
-| Deployed link | **Not yet** — needs the Vercel account | `docs/ARCHITECTURE.md` |
-
-## Round 2 submission checklist
-
-| Requirement | Where it is |
-|---|---|
-| Functional product / demonstrable MVP | This repo — `npm run dev`, no key needed |
-| Public source repository | This repository |
-| Deployed link or clear demonstration | `npm run build && npm start`, plus `/?demo=bakery`; deployment steps in `docs/ARCHITECTURE.md` |
-| Product architecture and technical decisions | `README.md` (above) and `docs/ARCHITECTURE.md` |
-| APIs, models, libraries, services used | Below, and `docs/ARCHITECTURE.md` |
-| Evidence of user testing | `docs/USER_TESTING.md` (script, record sheet and how to report results) |
-| Contribution statement | Below |
-
-## The three improvements named in the Round 1 plan
-
-The plan promised three things for the final round. Each one is already started in this build, so Round 3
-extends working code rather than starting over:
-
-1. **Stronger evidence alignment and user correction controls** — quotes are stored as source offsets and
-   highlighted in place; each quote is marked verified or approximate; confirmed points are downgraded when the
-   quote cannot be found; every point's label, wording and existence is editable, and points can be added by hand.
-2. **More reliable ambiguity and missing-information analysis** — a curated vague-term lexicon with grouped,
-   answerable question templates; a catalogue of 13 decisions a request must settle, each only reported when the
-   request does not address it; the same checks run over the model's output.
-3. **Improved PDF brief quality and usability** — a dedicated print stylesheet and a document-shaped brief
-   (letterhead, sections, checkboxes, footer disclaimer), copy/download as Markdown, and a layout built for a
-   single screen: source on the left, review on the right.
 
 ## Known limitations
 
@@ -266,7 +223,3 @@ External services: OpenRouter (optional, model configurable). No analytics, no f
   writing and review. All product decisions, vocabulary, prompt rules and checks were specified for this project,
   and every claim in this README is backed by a test in `tests/`.
 
-## Contribution statement
-
-**Siddheshwar Salunke** (Stoic Maniacs, solo team) — product design, requirements analysis, frontend, backend,
-OpenRouter integration, deterministic engine, tests, documentation and deployment.

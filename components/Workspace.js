@@ -411,10 +411,6 @@ export default function Workspace() {
 
       {phase === "input" && (
         <main className="screen-only mx-auto max-w-3xl px-4 pb-20 pt-10 sm:pt-16">
-          <p className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
-            <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" aria-hidden="true" />
-            Built for CodeElitePune 2026 · Round 2
-          </p>
           <h1 className="mt-5 font-serif text-4xl leading-[1.1] tracking-tight text-ink-950 sm:text-5xl">
             Turn a vague client message into a brief you can defend.
           </h1>

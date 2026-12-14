@@ -9,6 +9,13 @@ import SourcePane from "./SourcePane.js";
 import { Button, Card, cn, STATUS_STYLE, Tabs } from "./ui.js";
 import { SAMPLE_REQUESTS } from "@/lib/samples.js";
 import { buildBriefMarkdown, buildQuestionsText, computeStats, deriveChecklist } from "@/lib/brief.js";
+import {
+  CORRECTION_LABEL,
+  logChange,
+  revertChange,
+  splitRequirement,
+  mergeWithNext,
+} from "@/lib/edits.js";
 
 const STORAGE_KEY = "briefready.workspace.v1";
 const TAB_IDS = ["requirements", "questions", "checklist", "brief"];
@@ -107,7 +114,8 @@ function AboutDialog({ onClose }) {
           </li>
           <li>
             <span className="font-semibold text-ink-900">5. You edit, then export.</span> Change any wording, correct a
-            label, add or remove points, then copy the brief or print it to PDF.
+            label, split or merge points, then copy the brief or print it to PDF. Every correction is recorded and can be
+            reverted.
           </li>
         </ol>
 
@@ -137,6 +145,7 @@ export default function Workspace() {
   const [asked, setAsked] = useState({});
   const [checked, setChecked] = useState({});
   const [scrollTarget, setScrollTarget] = useState(null);
+  const [showLog, setShowLog] = useState(false);
   const resultRef = useRef(null);
   const textareaRef = useRef(null);
   const initialTab = useRef(
@@ -197,8 +206,9 @@ export default function Workspace() {
       }
       setLoading(true);
       setError(null);
+      // Above the server's 60 s model budget, so a fallback result always arrives first.
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 60_000);
+      const timer = setTimeout(() => controller.abort(), 90_000);
       try {
         const response = await fetch("/api/analyze", {
           method: "POST",
@@ -216,6 +226,7 @@ export default function Workspace() {
         setActiveId(null);
         setAsked({});
         setChecked({});
+        setShowLog(false);
         requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
       } catch (caught) {
         if (caught?.name === "AbortError") {
@@ -237,50 +248,79 @@ export default function Workspace() {
     setAnalysis((current) => (current ? { ...current, ...updater(current) } : current));
   }, []);
 
-  const updateRequirement = useCallback(
-    (id, patch) => {
-      patchAnalysis((current) => ({
-        requirements: current.requirements.map((req) => (req.id === id ? { ...req, ...patch } : req)),
-      }));
-    },
-    [patchAnalysis]
-  );
+  const updateRequirement = useCallback((id, patch) => {
+    setAnalysis((current) => {
+      if (!current) return current;
+      const before = current.requirements.find((r) => r.id === id);
+      if (!before) return current;
+      const requirements = current.requirements.map((r) => (r.id === id ? { ...r, ...patch } : r));
+      return logChange(
+        { ...current, requirements },
+        {
+          type: "text" in patch ? "text" : "label",
+          requirementId: id,
+          before: [before],
+          after: [id],
+        }
+      );
+    });
+  }, []);
 
-  const deleteRequirement = useCallback(
-    (id) => {
-      patchAnalysis((current) => ({
-        requirements: current.requirements.filter((req) => req.id !== id),
-        questions: current.questions.map((q) => ({ ...q })),
-      }));
-      setActiveId((current) => (current === id ? null : current));
-    },
-    [patchAnalysis]
-  );
+  const deleteRequirement = useCallback((id) => {
+    setAnalysis((current) => {
+      if (!current) return current;
+      const before = current.requirements.find((r) => r.id === id);
+      if (!before) return current;
+      return logChange(
+        { ...current, requirements: current.requirements.filter((r) => r.id !== id) },
+        { type: "delete", requirementId: id, before: [before], after: [id] }
+      );
+    });
+    setActiveId((current) => (current === id ? null : current));
+  }, []);
 
   const addRequirement = useCallback(() => {
     const id = `req-u${Date.now().toString(36)}`;
-    patchAnalysis((current) => ({
-      requirements: [
-        ...current.requirements,
-        {
-          id,
-          type: "deliverable",
-          text: "New point — describe it in your own words",
-          status: "unclear",
-          evidence: null,
-          evidenceRange: null,
-          evidenceVerified: false,
-          vagueTerms: [],
-          note: "Added by you, not read from the request.",
-          origin: "user",
-        },
-      ],
-    }));
+    const point = {
+      id,
+      type: "deliverable",
+      text: "New point — describe it in your own words",
+      status: "unclear",
+      evidence: null,
+      evidenceRange: null,
+      evidenceRanges: [],
+      sentenceRange: null,
+      evidenceVerified: false,
+      vagueTerms: [],
+      severity: "estimate",
+      impact: "The build cannot be priced until this is answered.",
+      note: "Added by you, not read from the request.",
+      origin: "user",
+    };
+    setAnalysis((current) => {
+      if (!current) return current;
+      return logChange(
+        { ...current, requirements: [...current.requirements, point] },
+        { type: "add", requirementId: id, before: [], after: [id] }
+      );
+    });
     setFilter("all");
     setTab("requirements");
     setActiveId(id);
     setScrollTarget(id);
-  }, [patchAnalysis]);
+  }, []);
+
+  const handleSplit = useCallback((id) => {
+    setAnalysis((current) => (current ? splitRequirement(current, id) : current));
+  }, []);
+
+  const handleMerge = useCallback((id) => {
+    setAnalysis((current) => (current ? mergeWithNext(current, id) : current));
+  }, []);
+
+  const handleRevert = useCallback((logId) => {
+    setAnalysis((current) => (current ? revertChange(current, logId) : current));
+  }, []);
 
   const addQuestion = useCallback(
     (questionText = "", reason = null, priority = 2) => {
@@ -291,6 +331,7 @@ export default function Workspace() {
             id: `q-u${Date.now().toString(36)}`,
             text: questionText || "New question for the client",
             priority,
+            severity: "estimate",
             reason,
           },
         ],
@@ -327,19 +368,16 @@ export default function Workspace() {
     [patchAnalysis]
   );
 
-  const selectRequirement = useCallback(
-    (id, options = {}) => {
-      setActiveId(id);
-      setTab("requirements");
-      if (options.scrollSource) {
-        const mark = document.querySelector(`[data-req="${id}"]`);
-        if (mark) mark.scrollIntoView({ behavior: "smooth", block: "center" });
-      } else {
-        setScrollTarget(id);
-      }
-    },
-    []
-  );
+  const selectRequirement = useCallback((id, options = {}) => {
+    setActiveId(id);
+    setTab("requirements");
+    if (options.scrollSource) {
+      const mark = document.querySelector(`[data-req="${id}"]`);
+      if (mark) mark.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+      setScrollTarget(id);
+    }
+  }, []);
 
   const copyText = useCallback(async (value, key) => {
     try {
@@ -376,6 +414,7 @@ export default function Workspace() {
     setError(null);
     setAsked({});
     setChecked({});
+    setShowLog(false);
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
@@ -393,6 +432,8 @@ export default function Workspace() {
       ]
     : [];
 
+  const corrections = analysis?.log || [];
+
   return (
     <div className="min-h-screen">
       <header className="screen-only sticky top-0 z-30 border-b border-slate-200 bg-paper/85 backdrop-blur">
@@ -402,6 +443,21 @@ export default function Workspace() {
           </button>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <EnginePill meta={analysis?.meta} />
+            {corrections.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowLog((v) => !v)}
+                aria-expanded={showLog}
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition-colors",
+                  showLog
+                    ? "bg-ink-950 text-white ring-ink-950"
+                    : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                )}
+              >
+                {corrections.length} correction{corrections.length === 1 ? "" : "s"}
+              </button>
+            )}
             <Button variant="ghost" size="sm" className="whitespace-nowrap" onClick={() => setShowAbout(true)}>
               How it works
             </Button>
@@ -556,6 +612,29 @@ export default function Workspace() {
             </div>
           )}
 
+          {showLog && corrections.length > 0 && (
+            <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3 shadow-card">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Corrections made to the tool&apos;s reading
+              </p>
+              <ul className="space-y-1.5">
+                {corrections.map((entry) => (
+                  <li key={entry.id} className="flex items-center gap-2 text-[12px] text-slate-600">
+                    <span className="font-medium text-ink-900">{CORRECTION_LABEL[entry.type] || entry.type}</span>
+                    <span className="font-mono text-[11px] text-slate-400">{entry.requirementId}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRevert(entry.id)}
+                      className="ml-auto text-[11px] font-medium text-indigo-600 hover:underline"
+                    >
+                      revert
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="grid gap-4 lg:grid-cols-12">
             <aside className="screen-only thin-scroll overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card lg:col-span-5 lg:sticky lg:top-[72px] lg:max-h-[calc(100vh-88px)] xl:col-span-4">
               <SourcePane
@@ -581,6 +660,8 @@ export default function Workspace() {
                     onDelete={deleteRequirement}
                     onAsk={askAbout}
                     onAdd={addRequirement}
+                    onSplit={handleSplit}
+                    onMerge={handleMerge}
                   />
                 )}
 

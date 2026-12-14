@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { cn, STATUS_STYLE, StatusBadge } from "./ui.js";
+import { canSplit, canMerge } from "@/lib/edits.js";
 
 const TYPE_LABEL = {
   deliverable: "Deliverable",
@@ -38,8 +39,11 @@ function AutoTextarea({ value, onChange, className, label }) {
   );
 }
 
-function RequirementCard({ requirement, active, onSelect, onChange, onDelete, onAsk }) {
+function RequirementCard({ requirement, active, onSelect, onChange, onDelete, onAsk, onSplit, onMerge, nextRequirement }) {
   const style = STATUS_STYLE[requirement.status];
+  const splittable = Boolean(onSplit) && canSplit(requirement);
+  const mergeable =
+    Boolean(onMerge) && Boolean(nextRequirement) && canMerge({ requirements: [requirement, nextRequirement] }, requirement.id);
 
   return (
     <article
@@ -160,7 +164,7 @@ function RequirementCard({ requirement, active, onSelect, onChange, onDelete, on
 
       {requirement.note && <p className="mt-2 text-[12px] leading-5 text-slate-500">{requirement.note}</p>}
 
-      <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
         <button
           type="button"
           onClick={(event) => {
@@ -171,6 +175,30 @@ function RequirementCard({ requirement, active, onSelect, onChange, onDelete, on
         >
           + add to questions
         </button>
+        {splittable && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSplit(requirement.id);
+            }}
+            className="text-[11px] font-medium text-slate-500 hover:text-indigo-600"
+          >
+            split
+          </button>
+        )}
+        {mergeable && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onMerge(requirement.id);
+            }}
+            className="text-[11px] font-medium text-slate-500 hover:text-indigo-600"
+          >
+            merge with next
+          </button>
+        )}
         {requirement.origin === "user" && (
           <span className="text-[10px] uppercase tracking-wide text-slate-400">added by you</span>
         )}
@@ -189,6 +217,8 @@ export default function RequirementList({
   onDelete,
   onAsk,
   onAdd,
+  onSplit,
+  onMerge,
 }) {
   const counts = {
     all: requirements.length,
@@ -196,6 +226,9 @@ export default function RequirementList({
     unclear: requirements.filter((r) => r.status === "unclear").length,
     missing: requirements.filter((r) => r.status === "missing").length,
   };
+
+  const nextById = new Map();
+  requirements.forEach((r, i) => nextById.set(r.id, requirements[i + 1] || null));
 
   const visible = filter === "all" ? requirements : requirements.filter((r) => r.status === filter);
   const grouped = TYPE_ORDER.map((type) => ({
@@ -256,10 +289,13 @@ export default function RequirementList({
                   key={requirement.id}
                   requirement={requirement}
                   active={activeId === requirement.id}
+                  nextRequirement={filter === "all" ? nextById.get(requirement.id) : null}
                   onSelect={onSelect}
                   onChange={(patch) => onChange(requirement.id, patch)}
                   onDelete={() => onDelete(requirement.id)}
                   onAsk={onAsk}
+                  onSplit={onSplit}
+                  onMerge={onMerge}
                 />
               ))}
             </div>

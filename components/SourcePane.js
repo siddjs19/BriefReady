@@ -13,9 +13,12 @@ export default function SourcePane({ text, requirements, activeId, onSelect, hig
   const segments = useMemo(() => {
     if (!highlight) return [{ type: "text", value: text }];
     const ranges = requirements
-      .filter((r) => r.evidenceRange && r.status !== "missing")
-      .map((r) => ({ ...r.evidenceRange, id: r.id, status: r.status, label: r.text }))
-      .sort((a, b) => a.start - b.start || b.end - a.end);
+                    .filter((r) => r.status !== "missing")
+                    .flatMap((r) => {
+                      const list = r.evidenceRanges?.length ? r.evidenceRanges : r.evidenceRange ? [r.evidenceRange] : [];
+                      return list.map((range) => ({ ...range, id: r.id, status: r.status, label: r.text }));
+                    })
+                    .sort((a, b) => a.start - b.start || b.end - a.end);
 
     const clean = [];
     let lastEnd = -1;

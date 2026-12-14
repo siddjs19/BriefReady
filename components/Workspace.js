@@ -8,14 +8,14 @@ import RequirementList from "./RequirementList.js";
 import SourcePane from "./SourcePane.js";
 import { Button, Card, cn, STATUS_STYLE, Tabs } from "./ui.js";
 import { SAMPLE_REQUESTS } from "@/lib/samples.js";
-import { buildBriefMarkdown, buildQuestionsText, computeStats, deriveChecklist } from "@/lib/brief.js";
 import {
-  CORRECTION_LABEL,
-  logChange,
-  revertChange,
-  splitRequirement,
-  mergeWithNext,
-} from "@/lib/edits.js";
+  buildBriefMarkdown,
+  buildClientBriefMarkdown,
+  buildQuestionsText,
+  computeStats,
+  deriveChecklist,
+} from "@/lib/brief.js";
+import { CORRECTION_LABEL, logChange, revertChange, splitRequirement, mergeWithNext } from "@/lib/edits.js";
 
 const STORAGE_KEY = "briefready.workspace.v1";
 const TAB_IDS = ["requirements", "questions", "checklist", "brief"];
@@ -98,24 +98,18 @@ function AboutDialog({ onClose }) {
           <li>
             <span className="font-semibold text-ink-900">2. Points are extracted with their evidence.</span> Every
             deliverable, feature, constraint, date, dependency and responsibility keeps the exact phrase it came from.
-            Hover the highlights on the left to see the pairing.
           </li>
           <li>
-            <span className="font-semibold text-ink-900">3. Each point is labelled.</span>{" "}
-            <span className="font-medium text-emerald-700">Confirmed</span> means the wording is buildable.{" "}
-            <span className="font-medium text-amber-700">Unclear</span> means the wording exists but is vague, and the
-            vague words are listed. <span className="font-medium text-slate-600">Missing</span> means the request never
-            settles the decision at all.
+            <span className="font-semibold text-ink-900">3. Each point is labelled and ranked.</span> Confirmed, Unclear
+            or Missing, and for open points, whether it blocks estimating, starting or acceptance.
           </li>
           <li>
-            <span className="font-semibold text-ink-900">4. Quotes are checked against the text.</span> A point marked
-            confirmed must have a phrase that appears word for word in the request. If it cannot be found, the point is
-            downgraded to unclear automatically.
+            <span className="font-semibold text-ink-900">4. Quotes are checked against the text.</span> A confirmed point
+            must quote the request word for word. If the phrase cannot be found, the point is downgraded automatically.
           </li>
           <li>
-            <span className="font-semibold text-ink-900">5. You edit, then export.</span> Change any wording, correct a
-            label, split or merge points, then copy the brief or print it to PDF. Every correction is recorded and can be
-            reverted.
+            <span className="font-semibold text-ink-900">5. You edit, then export.</span> Split or merge points, correct
+            labels, and revert anything. Then print either the internal brief or the client-safe one.
           </li>
         </ol>
 
@@ -146,13 +140,13 @@ export default function Workspace() {
   const [checked, setChecked] = useState({});
   const [scrollTarget, setScrollTarget] = useState(null);
   const [showLog, setShowLog] = useState(false);
+  const [variant, setVariant] = useState("internal");
   const resultRef = useRef(null);
   const textareaRef = useRef(null);
   const initialTab = useRef(
     typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab")
   );
 
-  // Restore the last session (client-side only, nothing is sent anywhere).
   useEffect(() => {
     const demo = new URLSearchParams(window.location.search).get("demo");
     if (demo) {
@@ -171,6 +165,7 @@ export default function Workspace() {
         setPhase("result");
         setAsked(saved.asked || {});
         setChecked(saved.checked || {});
+        if (saved.variant === "client" || saved.variant === "internal") setVariant(saved.variant);
       }
     } catch {
       /* ignore a corrupt local session */
@@ -181,11 +176,11 @@ export default function Workspace() {
   useEffect(() => {
     if (!analysis) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ analysis, text, asked, checked }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ analysis, text, asked, checked, variant }));
     } catch {
       /* storage may be full or blocked; the app still works */
     }
-  }, [analysis, text, asked, checked]);
+  }, [analysis, text, asked, checked, variant]);
 
   useEffect(() => {
     if (!scrollTarget) return;
@@ -206,7 +201,6 @@ export default function Workspace() {
       }
       setLoading(true);
       setError(null);
-      // Above the server's 60 s model budget, so a fallback result always arrives first.
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90_000);
       try {
@@ -256,12 +250,7 @@ export default function Workspace() {
       const requirements = current.requirements.map((r) => (r.id === id ? { ...r, ...patch } : r));
       return logChange(
         { ...current, requirements },
-        {
-          type: "text" in patch ? "text" : "label",
-          requirementId: id,
-          before: [before],
-          after: [id],
-        }
+        { type: "text" in patch ? "text" : "label", requirementId: id, before: [before], after: [id] }
       );
     });
   }, []);
@@ -396,16 +385,27 @@ export default function Workspace() {
     setTimeout(() => setCopied(null), 2000);
   }, []);
 
+  const markdownFor = useCallback(
+    (which) => (which === "client" ? buildClientBriefMarkdown(analysis) : buildBriefMarkdown(analysis)),
+    [analysis]
+  );
+
   const downloadMarkdown = useCallback(() => {
     if (!analysis) return;
-    const blob = new Blob([buildBriefMarkdown(analysis)], { type: "text/markdown;charset=utf-8" });
+    const blob = new Blob([markdownFor(variant)], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
+    const base = (analysis.project.title || "project-brief").toLowerCase().replace(/[^a-z0-9]+/g, "-");
     anchor.href = url;
-    anchor.download = `${(analysis.project.title || "project-brief").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`;
+    anchor.download = `${base}-${variant}.md`;
     anchor.click();
     URL.revokeObjectURL(url);
-  }, [analysis]);
+  }, [analysis, markdownFor, variant]);
+
+  const printVariant = useCallback((which) => {
+    setVariant(which);
+    setTimeout(() => window.print(), 80);
+  }, []);
 
   const reset = useCallback(() => {
     setPhase("input");
@@ -415,6 +415,7 @@ export default function Workspace() {
     setAsked({});
     setChecked({});
     setShowLog(false);
+    setVariant("internal");
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
@@ -450,9 +451,7 @@ export default function Workspace() {
                 aria-expanded={showLog}
                 className={cn(
                   "rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition-colors",
-                  showLog
-                    ? "bg-ink-950 text-white ring-ink-950"
-                    : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                  showLog ? "bg-ink-950 text-white ring-ink-950" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
                 )}
               >
                 {corrections.length} correction{corrections.length === 1 ? "" : "s"}
@@ -537,7 +536,7 @@ export default function Workspace() {
             {[
               ["Evidence first", "Every point keeps the client's own phrase. If a quote cannot be found, the point is not confirmed."],
               ["TBC stays TBC", "No invented budget, deadline or feature list. Unsettled decisions are named, not filled in."],
-              ["Ready to send", "Edit the wording, copy the brief, or print it to PDF and take it into the client call."],
+              ["Two documents", "Keep the internal brief with its evidence, and send the client a clean scope."],
             ].map(([title, body]) => (
               <div key={title} className="rounded-xl border border-slate-200 bg-white p-4">
                 <dt className="text-[13px] font-semibold text-ink-900">{title}</dt>
@@ -595,11 +594,11 @@ export default function Workspace() {
               <Button variant="secondary" size="sm" onClick={downloadMarkdown}>
                 .md
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => copyText(buildBriefMarkdown(analysis), "brief")}>
-                {copied === "brief" ? "Copied" : "Copy brief"}
+              <Button variant="secondary" size="sm" onClick={() => copyText(markdownFor(variant), "brief")}>
+                {copied === "brief" ? "Copied" : `Copy ${variant}`}
               </Button>
-              <Button variant="primary" size="sm" onClick={() => window.print()}>
-                Print / PDF
+              <Button variant="primary" size="sm" onClick={() => printVariant(variant)}>
+                Print {variant}
               </Button>
             </div>
           </div>
@@ -690,20 +689,44 @@ export default function Workspace() {
                 {tab === "brief" && (
                   <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
                     <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
-                      <p className="text-[12px] text-slate-600">
-                        This is exactly what prints. Unresolved points stay marked TBC.
+                      <div className="flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+                        {[
+                          ["internal", "Internal"],
+                          ["client", "Client-safe"],
+                        ].map(([value, label]) => (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => setVariant(value)}
+                            aria-pressed={variant === value}
+                            className={cn(
+                              "rounded-md px-2.5 py-1 font-medium transition-colors",
+                              variant === value ? "bg-white text-ink-900 shadow-sm" : "text-slate-600 hover:text-ink-900"
+                            )}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        {variant === "internal"
+                          ? "Evidence, reasoning and corrections. Not for sending."
+                          : "Confirmed scope, TBC fields and questions. Safe to send."}
                       </p>
                       <div className="ml-auto flex gap-2">
-                        <Button variant="secondary" size="sm" onClick={() => copyText(buildBriefMarkdown(analysis), "brief")}>
+                        <Button variant="secondary" size="sm" onClick={() => copyText(markdownFor(variant), "brief")}>
                           {copied === "brief" ? "Copied" : "Copy"}
                         </Button>
-                        <Button variant="primary" size="sm" onClick={() => window.print()}>
-                          Print / PDF
+                        <Button variant="secondary" size="sm" onClick={() => printVariant("internal")}>
+                          Print internal
+                        </Button>
+                        <Button variant="primary" size="sm" onClick={() => printVariant("client")}>
+                          Print client
                         </Button>
                       </div>
                     </div>
                     <div className="bg-white">
-                      <BriefDocument analysis={analysis} checklist={checklist} checked={checked} />
+                      <BriefDocument analysis={analysis} checklist={checklist} checked={checked} variant={variant} />
                     </div>
                   </div>
                 )}
@@ -724,7 +747,7 @@ export default function Workspace() {
 
       {analysis && (
         <div className="print-only hidden">
-          <BriefDocument analysis={analysis} checklist={checklist} checked={checked} />
+          <BriefDocument analysis={analysis} checklist={checklist} checked={checked} variant={variant} />
         </div>
       )}
     </div>

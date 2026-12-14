@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { cn, STATUS_STYLE, StatusBadge } from "./ui.js";
 import { canSplit, canMerge } from "@/lib/edits.js";
+import { SEVERITY_LABEL } from "@/lib/analyzer/severity.js";
 
 const TYPE_LABEL = {
   deliverable: "Deliverable",
@@ -61,6 +62,11 @@ function RequirementCard({ requirement, active, onSelect, onChange, onDelete, on
           {TYPE_LABEL[requirement.type] || requirement.type}
         </span>
         <StatusBadge status={requirement.status} />
+        {requirement.status !== "confirmed" && requirement.severity && (
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+            {SEVERITY_LABEL[requirement.severity]}
+          </span>
+        )}
         {requirement.evidence && (
           <span
             className={cn(
@@ -163,6 +169,9 @@ function RequirementCard({ requirement, active, onSelect, onChange, onDelete, on
       )}
 
       {requirement.note && <p className="mt-2 text-[12px] leading-5 text-slate-500">{requirement.note}</p>}
+      {requirement.impact && (
+        <p className="mt-1 text-[11px] leading-5 text-slate-500 italic">{requirement.impact}</p>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
         <button

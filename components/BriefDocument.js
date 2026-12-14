@@ -47,6 +47,9 @@ export default function BriefDocument({ analysis, checklist, checked = {} }) {
       <section className="mb-8">
         <h2 className="mb-2 font-serif text-lg text-ink-950">Summary</h2>
         <p>{project.summary}</p>
+        {analysis.gaps?.statement && (
+          <p className="mt-2 text-[12px] font-semibold text-amber-800">{analysis.gaps.statement}</p>
+        )}
         {meta.engine === "deterministic" ? (
           <p className="mt-2 text-[11px] text-slate-500">
             Produced by the built-in rule engine — every line traces to a phrase in the client&apos;s message.

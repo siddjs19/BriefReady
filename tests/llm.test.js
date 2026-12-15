@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { extractJson } from "../lib/analyzer/openrouter.js";
+import { extractJson, DEFAULT_MODEL } from "../lib/analyzer/openrouter.js";
 import { analyzeRequest } from "../lib/analyzer/index.js";
 
 const SOURCE = "We need a bakery website with a menu page and a contact form. Budget is Rs 40,000. Launch by 20 March.";
@@ -47,11 +47,13 @@ test("a valid model reply is used and its invented quote is downgraded", async (
   try {
     const analysis = await analyzeRequest(SOURCE);
     assert.equal(analysis.meta.engine, "openrouter");
-    assert.equal(analysis.meta.model, "openai/gpt-4o-mini");
+    assert.equal(analysis.meta.model, DEFAULT_MODEL);
+
     const invented = analysis.requirements.find((r) => /payments/i.test(r.text));
     assert.equal(invented.status, "unclear", "a quote not present in the request must not stay confirmed");
     assert.equal(invented.evidenceVerified, false);
-    const real = analysis.requirements.find((r) => r.text === "Menu page");
+
+    const real = analysis.requirements.find((r) => /menu page/i.test(r.evidence || ""));
     assert.equal(real.status, "confirmed");
     assert.equal(real.evidenceVerified, true);
   } finally {

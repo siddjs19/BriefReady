@@ -299,6 +299,35 @@ export default function Workspace() {
     setScrollTarget(id);
   }, []);
 
+    const addRequirementFromClause = useCallback((clause) => {
+    const id = `req-u${Date.now().toString(36)}`;
+    const range = { start: clause.start, end: clause.end };
+    const point = {
+      id,
+      type: "deliverable",
+      text: clause.text,
+      status: "unclear",
+      evidence: clause.text,
+      evidenceRange: range,
+      evidenceRanges: [range],
+      sentenceRange: range,
+      evidenceVerified: true,
+      vagueTerms: [],
+      severity: "estimate",
+      impact: "The build cannot be priced until this is answered.",
+      note: "Added by you from a sentence the tool did not use.",
+      origin: "user",
+    };
+    setAnalysis((current) =>
+      current
+        ? logChange(
+            { ...current, requirements: [...current.requirements, point] },
+            { type: "add", requirementId: id, before: [], after: [id] }
+          )
+        : current
+    );
+  }, []);
+
   const handleSplit = useCallback((id) => {
     setAnalysis((current) => (current ? splitRequirement(current, id) : current));
   }, []);
@@ -627,6 +656,27 @@ export default function Workspace() {
                       className="ml-auto text-[11px] font-medium text-indigo-600 hover:underline"
                     >
                       revert
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+                    {analysis.coverage?.unread?.length > 0 && (
+            <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-[12px] font-semibold text-ink-900">
+                {analysis.coverage.unread.length} of {analysis.coverage.total} sentences produced no point
+              </p>
+              <ul className="mt-1.5 space-y-1">
+                {analysis.coverage.unread.map((clause) => (
+                  <li key={clause.start} className="flex items-start gap-2 text-[12px] text-slate-600">
+                    <span className="min-w-0 flex-1 font-mono text-[11px] leading-5">“{clause.text}”</span>
+                    <button
+                      type="button"
+                      onClick={() => addRequirementFromClause(clause)}
+                      className="shrink-0 text-[11px] font-medium text-indigo-600 hover:underline"
+                    >
+                      + add as point
                     </button>
                   </li>
                 ))}

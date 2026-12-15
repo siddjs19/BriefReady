@@ -16,6 +16,7 @@ import {
   deriveChecklist,
 } from "@/lib/brief.js";
 import { CORRECTION_LABEL, logChange, revertChange, splitRequirement, mergeWithNext } from "@/lib/edits.js";
+import { loadHistory, saveBrief, removeBrief } from "@/lib/history.js";
 
 const STORAGE_KEY = "briefready.workspace.v1";
 const TAB_IDS = ["requirements", "questions", "checklist", "brief"];
@@ -109,7 +110,8 @@ function AboutDialog({ onClose }) {
           </li>
           <li>
             <span className="font-semibold text-ink-900">5. You edit, then export.</span> Split or merge points, correct
-            labels, and revert anything. Then print either the internal brief or the client-safe one.
+            labels, revert anything, then print the internal brief or the client-safe one. Every version is kept in your
+            history.
           </li>
         </ol>
 
@@ -141,13 +143,19 @@ export default function Workspace() {
   const [scrollTarget, setScrollTarget] = useState(null);
   const [showLog, setShowLog] = useState(false);
   const [variant, setVariant] = useState("internal");
+  const [history, setHistory] = useState([]);
+  const [showHistory, setShowHistory] = useState(false);
   const resultRef = useRef(null);
   const textareaRef = useRef(null);
+  const saveTimer = useRef(null);
+  const skipSave = useRef(false);
   const initialTab = useRef(
     typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab")
   );
 
   useEffect(() => {
+    setHistory(loadHistory());
+
     const demo = new URLSearchParams(window.location.search).get("demo");
     if (demo) {
       const sample = SAMPLE_REQUESTS.find((item) => item.id === demo);
@@ -182,6 +190,19 @@ export default function Workspace() {
     }
   }, [analysis, text, asked, checked, variant]);
 
+  // Keep the open brief current in history, so corrections are never lost
+  // when the user switches to an older brief.
+  useEffect(() => {
+    if (!analysis) return;
+    if (skipSave.current) {
+      skipSave.current = false;
+      return;
+    }
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => setHistory(saveBrief(analysis)), 800);
+    return () => clearTimeout(saveTimer.current);
+  }, [analysis]);
+
   useEffect(() => {
     if (!scrollTarget) return;
     const node = document.getElementById(`card-${scrollTarget}`);
@@ -213,6 +234,7 @@ export default function Workspace() {
         const payload = await response.json().catch(() => ({ ok: false, error: "The server returned an unreadable reply." }));
         if (!response.ok || !payload.ok) throw new Error(payload.error || "The analysis failed.");
         setAnalysis(payload.analysis);
+        setHistory(saveBrief(payload.analysis));
         setText(value);
         setPhase("result");
         setTab(TAB_IDS.includes(initialTab.current) ? initialTab.current : "requirements");
@@ -236,6 +258,42 @@ export default function Workspace() {
       }
     },
     [text]
+  );
+
+  const openVersion = useCallback(
+    (entryId, versionIndex) => {
+      const entry = history.find((item) => item.id === entryId);
+      if (!entry) return;
+
+      // Works with both history shapes: entries with a versions array, and
+      // older entries that carry a single analysis.
+      const versions = entry.versions?.length
+        ? entry.versions
+        : entry.analysis
+          ? [{ at: entry.at, analysis: entry.analysis }]
+          : [];
+      const version = versions[versionIndex] || versions[0];
+      const next = version?.analysis;
+      if (!next) return;
+
+      // flush the outgoing brief, but only if there is one
+      if (analysis) {
+        setHistory(saveBrief(analysis));
+        skipSave.current = true;
+      }
+
+      setAnalysis(next);
+      setText(next.source.text);
+      setPhase("result");
+      setTab("requirements");
+      setFilter("all");
+      setActiveId(null);
+      setAsked({});
+      setChecked({});
+      setShowLog(false);
+      setShowHistory(false);
+    },
+    [analysis, history]
   );
 
   const patchAnalysis = useCallback((updater) => {
@@ -299,7 +357,7 @@ export default function Workspace() {
     setScrollTarget(id);
   }, []);
 
-    const addRequirementFromClause = useCallback((clause) => {
+  const addRequirementFromClause = useCallback((clause) => {
     const id = `req-u${Date.now().toString(36)}`;
     const range = { start: clause.start, end: clause.end };
     const point = {
@@ -318,14 +376,15 @@ export default function Workspace() {
       note: "Added by you from a sentence the tool did not use.",
       origin: "user",
     };
-    setAnalysis((current) =>
-      current
-        ? logChange(
-            { ...current, requirements: [...current.requirements, point] },
-            { type: "add", requirementId: id, before: [], after: [id] }
-          )
-        : current
-    );
+    setAnalysis((current) => {
+      if (!current) return current;
+      return logChange(
+        { ...current, requirements: [...current.requirements, point] },
+        { type: "add", requirementId: id, before: [], after: [id] }
+      );
+    });
+    setActiveId(id);
+    setScrollTarget(id);
   }, []);
 
   const handleSplit = useCallback((id) => {
@@ -444,6 +503,7 @@ export default function Workspace() {
     setAsked({});
     setChecked({});
     setShowLog(false);
+    setShowHistory(false);
     setVariant("internal");
     try {
       localStorage.removeItem(STORAGE_KEY);
@@ -486,13 +546,84 @@ export default function Workspace() {
                 {corrections.length} correction{corrections.length === 1 ? "" : "s"}
               </button>
             )}
+            {history.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHistory((v) => !v)}
+                aria-expanded={showHistory}
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition-colors",
+                  showHistory ? "bg-ink-950 text-white ring-ink-950" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                )}
+              >
+                {history.length} brief{history.length === 1 ? "" : "s"}
+              </button>
+            )}
             <Button variant="ghost" size="sm" className="whitespace-nowrap" onClick={() => setShowAbout(true)}>
               How it works
             </Button>
           </div>
         </div>
       </header>
+      {showHistory && history.length > 0 && (
+        <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3 shadow-card">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Recent briefs</p>
+          <ul className="space-y-1.5">
+            {history.map((entry) => (
+              <li key={entry.id} className="border-b border-slate-100 pb-1.5 last:border-0 last:pb-0">
+                <div className="flex items-center gap-2 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => openVersion(entry.id, 0)}
+                    className="min-w-0 flex-1 truncate text-left font-medium text-ink-900 hover:text-indigo-600"
+                  >
+                    {entry.title}
+                  </button>
+                  <span className="shrink-0 text-[11px] text-slate-400">
+                    {new Date(entry.at).toLocaleString("en-IN", {
+                      day: "2-digit",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                  {entry.versions?.length > 1 && (
+                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                      {entry.versions.length} versions
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setHistory(removeBrief(entry.id))}
+                    className="shrink-0 text-[11px] text-slate-400 hover:text-rose-600"
+                    aria-label={`Delete ${entry.title}`}
+                  >
+                    delete
+                  </button>
+                </div>
 
+                {entry.versions?.length > 1 && (
+                  <ul className="mt-1 space-y-0.5 pl-3">
+                    {entry.versions.map((version, index) => (
+                      <li key={version.at}>
+                        <button
+                          type="button"
+                          onClick={() => openVersion(entry.id, index)}
+                          className="text-[11px] text-slate-500 hover:text-indigo-600"
+                        >
+                          {index === 0 ? "current" : "earlier"} ·{" "}
+                          {new Date(version.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} ·{" "}
+                          {version.analysis.stats.confirmed}c / {version.analysis.stats.unclear}u
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {phase === "input" && (
         <main className="screen-only mx-auto max-w-3xl px-4 pb-20 pt-10 sm:pt-16">
           <h1 className="mt-5 font-serif text-4xl leading-[1.1] tracking-tight text-ink-950 sm:text-5xl">
@@ -561,6 +692,33 @@ export default function Workspace() {
             </div>
           </div>
 
+          {history.length > 0 && (
+            <div className="mt-8">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Recent briefs</p>
+              <ul className="space-y-1.5">
+                {history.slice(0, 5).map((entry) => (
+                  <li key={entry.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => openVersion(entry.id, 0)}
+                      className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-ink-900 hover:text-indigo-600"
+                    >
+                      {entry.title}
+                    </button>
+                    <span className="shrink-0 text-[11px] text-slate-400">
+                      {new Date(entry.at).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
+                    </span>
+                    {entry.versions?.length > 1 && (
+                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {entry.versions.length} versions
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <dl className="mt-10 grid gap-4 sm:grid-cols-3">
             {[
               ["Evidence first", "Every point keeps the client's own phrase. If a quote cannot be found, the point is not confirmed."],
@@ -575,8 +733,8 @@ export default function Workspace() {
           </dl>
 
           <p className="mt-8 text-[11px] leading-5 text-slate-500">
-            Your request text is analysed on the server for this one call and is not stored or logged. Drafts are saved in
-            this browser only. Do not paste information you are not authorised to share.
+            Your request text is analysed on the server for this one call and is not stored or logged. Drafts and history
+            are saved in this browser only. Do not paste information you are not authorised to share.
           </p>
         </main>
       )}
@@ -662,7 +820,8 @@ export default function Workspace() {
               </ul>
             </div>
           )}
-                    {analysis.coverage?.unread?.length > 0 && (
+
+          {analysis.coverage?.unread?.length > 0 && (
             <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
               <p className="text-[12px] font-semibold text-ink-900">
                 {analysis.coverage.unread.length} of {analysis.coverage.total} sentences produced no point
